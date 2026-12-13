@@ -18,6 +18,9 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.content.Context;
+import android.graphics.Typeface;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -29,15 +32,16 @@ import java.util.concurrent.TimeUnit;
 public class SignalService extends Service {
     static volatile boolean running;
     static volatile String status = "Stopped";
+    static volatile Market.Candles candles;
+    static volatile Engine.Result result;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private ScheduledExecutorService worker;
     private PowerManager.WakeLock wake;
     private TextView bubble;
     private String pair, key;
-    private int frame, lastDir, openDir;
-    private double openEntry, openSl, openTp;
-    private long openTime;
+    private int frame;
+    private View panel;
     private long lastCandle;
     private boolean first = true;
 
@@ -54,9 +58,10 @@ public class SignalService extends Service {
         frame = p.getInt("frame", 2);
         key = p.getString("key", "");
         first = true;
-        lastDir = 0;
-        openDir = 0;
         lastCandle = 0;
+        candles = null;
+        result = null;
+        closePanel();
         running = true;
         status = "Starting " + pair;
 
@@ -80,59 +85,43 @@ public class SignalService extends Service {
 
     /** Returns milliseconds until the next check: just after the next candle closes. */
     private long check(ScheduledExecutorService w) {
-        long size = Market.FRAME_MS[frame];
+        String pr = pair;
+        int fr = frame;
+        long size = Market.FRAME_MS[fr];
+        String name = pr + " " + Market.FRAMES[fr];
         try {
-            Market.Candles c = Market.load(pair, frame, key);
+            Market.Candles c = Market.load(pr, fr, key);
             Engine.Result r = Engine.run(c.high, c.low, c.close, 0.02);
             if (w.isShutdown()) return size;
             boolean stale = System.currentTimeMillis() - (c.lastOpen + size) > 3 * size;
-            String past = r.trades == 0 ? "Past: no trades"
-                    : String.format(Locale.US, "Past: %d%% wins of %d trades, average %.2fR",
-                    Math.round(100.0 * r.wins / r.trades), r.trades, r.avgR);
-            String hit = null;
+            candles = c;
+            result = r;
+            int n = c.close.length;
             if (c.lastOpen != lastCandle && !stale) {
-                // Has a candle since the signal touched Stop Loss or Target? Stop is checked first.
-                for (int i = 0; openDir != 0 && i < c.time.length; i++) {
-                    if (c.time[i] <= openTime) continue;
-                    boolean lost = openDir > 0 ? c.low[i] <= openSl : c.high[i] >= openSl;
-                    boolean won = openDir > 0 ? c.high[i] >= openTp : c.low[i] <= openTp;
-                    if (lost || won) {
-                        hit = lost ? "SL HIT \u2716" : "TARGET HIT \u2714";
-                        alert(3, hit + "  " + pair, (openDir > 0 ? "BUY" : "SELL") + " from " + num(openEntry)
-                                + (lost ? " closed at Stop Loss " + num(openSl) : " reached Target " + num(openTp)));
-                        openDir = 0;
-                    }
+                // Alert for marks on candles not seen before; nothing on the first load.
+                for (int i = 0; !first && i < n; i++) {
+                    int m = r.marks[i];
+                    if (m == 0 || c.time[i] <= lastCandle) continue;
+                    if (Math.abs(m) == 2) alert(3, (m > 0 ? "TARGET HIT \u2714  " : "STOP LOSS HIT \u2716  ") + name,
+                            "Closed at price level on your signal");
+                    else alert(2, (m > 0 ? "BUY  " : "SELL  ") + name,
+                            "Entry " + num(r.entry) + "  Stop Loss " + num(r.sl) + "  Target " + num(r.tp));
                 }
-                // Alert only when the direction changes, never for the first reading.
-                if (!first && r.dir != 0 && r.dir != lastDir) {
-                    openDir = r.dir;
-                    openEntry = r.entry;
-                    openSl = r.sl;
-                    openTp = r.tp;
-                    openTime = c.lastOpen;
-                    alert(2, r.name() + "  " + pair + " " + Market.FRAMES[frame], "Entry " + num(r.entry)
-                            + "  Stop Loss " + num(r.sl) + "  Target " + num(r.tp));
-                }
-                lastDir = r.dir;
                 lastCandle = c.lastOpen;
                 first = false;
             }
-            String trade = openDir == 0 ? "Waiting for the next new signal"
-                    : (openDir > 0 ? "BUY" : "SELL") + " open\nEntry " + num(openEntry) + "\nStop Loss "
-                    + num(openSl) + "\nTarget " + num(openTp);
-            status = pair + " " + Market.FRAMES[frame] + ": " + (stale ? "MARKET CLOSED / OLD DATA" : r.name())
-                    + "\n" + (hit == null ? "" : hit + "\n") + trade + "\n" + past + "\nChecked "
-                    + new SimpleDateFormat("h:mm:ss a", Locale.US).format(new Date());
-            if (stale) setBubble("OLD", 0);
-            else if (hit != null) setBubble(hit, 0);
-            else if (openDir != 0) setBubble((openDir > 0 ? "BUY" : "SELL") + "\nTP " + num(openTp)
-                    + "\nSL " + num(openSl), openDir);
-            else setBubble(r.name(), r.dir);
-            // Wake when the following candle closes; retry in 30 s if the data is late.
+            int last = r.marks[n - 1];
+            status = stale ? "Market closed or old data" : "Updated "
+                    + new SimpleDateFormat("h:mm:ss a", Locale.US).format(new Date()) + " \u00b7 " + c.source;
+            String text = name + "\n" + (stale ? "OLD DATA"
+                    : r.open != 0 ? (r.open > 0 ? "\u25b2 BUY" : "\u25bc SELL") + "\nTP " + num(r.tp) + "\nSL " + num(r.sl)
+                    : last == 2 ? "TARGET HIT \u2714" : last == -2 ? "SL HIT \u2716" : "WAIT");
+            setBubble(text, stale ? 0 : r.open);
             return stale ? size : Math.max(30_000, c.lastOpen + 2 * size - System.currentTimeMillis() + 5000);
         } catch (Exception e) {
+            if (w.isShutdown()) return size;
             status = "Error: " + e.getMessage();
-            setBubble("ERR", 0);
+            setBubble(name + "\nERROR", 0);
             return 60_000;
         }
     }
@@ -141,7 +130,7 @@ public class SignalService extends Service {
         getSystemService(NotificationManager.class).notify(id, note("signal", title, text));
     }
 
-    private static String num(double x) {
+    static String num(double x) {
         return String.format(Locale.US, x >= 1000 ? "%.2f" : x >= 20 ? "%.3f" : "%.5f", x);
     }
 
@@ -163,9 +152,11 @@ public class SignalService extends Service {
         TextView t = new TextView(this);
         t.setText("...");
         t.setTextColor(Color.WHITE);
-        t.setTextSize(18);
-        t.setPadding(32, 20, 32, 20);
-        t.setBackgroundColor(Color.DKGRAY);
+        t.setTextSize(14);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(28, 18, 28, 18);
+        t.setBackground(Ui.round(Ui.CARD));
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(-2, -2,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
@@ -189,8 +180,7 @@ public class SignalService extends Service {
                     lp.y = startY + (int) dy;
                     wm.updateViewLayout(v, lp);
                 } else if (e.getAction() == MotionEvent.ACTION_UP && !moved) {
-                    startActivity(new Intent(SignalService.this, MainActivity.class)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    if (panel == null) openPanel(); else closePanel();
                 }
                 return true;
             }
@@ -203,15 +193,70 @@ public class SignalService extends Service {
         ui.post(() -> {
             if (bubble == null) return;
             bubble.setText(text);
-            bubble.setBackgroundColor(dir > 0 ? Color.rgb(20, 140, 70) : dir < 0 ? Color.rgb(190, 40, 40) : Color.DKGRAY);
+            bubble.setBackground(Ui.round(dir > 0 ? Ui.GREEN : dir < 0 ? Ui.RED : Ui.CARD));
         });
+    }
+
+    /** Quick switch of pair and timeframe without leaving the trading app. */
+    private void openPanel() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(24, 24, 24, 24);
+        box.setBackground(Ui.round(Ui.BG));
+        grid(box, new String[]{"XAU/USD", "BTC/USD", "ETH/USD", "EUR/USD", "GBP/USD", "USD/JPY"}, 3,
+                x -> select(this, x, -1));
+        grid(box, Market.FRAMES, 3, x -> select(this, null, java.util.Arrays.asList(Market.FRAMES).indexOf(x)));
+        grid(box, new String[]{"Open app", "Close"}, 2, x -> {
+            closePanel();
+            if (x.equals("Open app")) startActivity(new Intent(this, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        });
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(-2, -2,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+        getSystemService(WindowManager.class).addView(box, lp);
+        panel = box;
+    }
+
+    private void grid(LinearLayout box, String[] items, int columns, java.util.function.Consumer<String> action) {
+        LinearLayout row = null;
+        for (int i = 0; i < items.length; i++) {
+            if (i % columns == 0) {
+                row = new LinearLayout(this);
+                box.addView(row);
+            }
+            String item = items[i];
+            TextView t = Ui.button(this, item, Ui.CARD);
+            t.setOnClickListener(v -> action.accept(item));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(240, -2);
+            lp.setMargins(6, 6, 6, 6);
+            row.addView(t, lp);
+        }
+    }
+
+    private void closePanel() {
+        if (panel != null) getSystemService(WindowManager.class).removeView(panel);
+        panel = null;
+    }
+
+    /** Saves the choice and reloads the running service. */
+    static void select(Context context, String pair, int frame) {
+        SharedPreferences p = context.getSharedPreferences("s", MODE_PRIVATE);
+        SharedPreferences.Editor e = p.edit();
+        if (pair != null) e.putString("pair", pair);
+        if (frame >= 0) e.putInt("frame", frame);
+        e.apply();
+        context.startForegroundService(new Intent(context, SignalService.class));
     }
 
     @Override public void onDestroy() {
         running = false;
         status = "Stopped";
+        candles = null;
+        result = null;
         if (worker != null) worker.shutdownNow();
         ui.removeCallbacksAndMessages(null);
+        closePanel();
         if (bubble != null) getSystemService(WindowManager.class).removeView(bubble);
         bubble = null;
         if (wake != null && wake.isHeld()) wake.release();

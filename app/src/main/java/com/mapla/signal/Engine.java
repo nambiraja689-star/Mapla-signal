@@ -7,6 +7,9 @@ public final class Engine {
         public double entry, sl, tp;
         public int trades, wins;
         public double avgR;
+        public int open;           // open trade: 1 BUY, -1 SELL, 0 none
+        public int[] marks;        // per candle: 1 BUY, -1 SELL, 2 target hit, -2 stop hit
+        public double[] ema20, ema50;
         public String name() { return dir > 0 ? "BUY" : dir < 0 ? "SELL" : "WAIT"; }
     }
 
@@ -51,26 +54,40 @@ public final class Engine {
         }
 
         Result res = new Result();
-        double sum = 0;
-        // Past result: stop 1.5 ATR, target 3 ATR; stop counts first if one candle touches both.
-        for (int i = 210; i < n - 1; i++) {
-            if (dir[i] == 0 || dir[i] == dir[i - 1]) continue;
-            double risk = 1.5 * atr[i];
-            if (risk <= 0) continue;
-            double fee = c[i] * costPercent / 100 / risk;
-            double sl = c[i] - dir[i] * risk, tp = c[i] + dir[i] * 2 * risk;
-            for (int k = i + 1; k < n; k++) {
-                boolean lost = dir[i] > 0 ? l[k] <= sl : h[k] >= sl;
-                boolean won = dir[i] > 0 ? h[k] >= tp : l[k] <= tp;
-                if (lost) { res.trades++; sum += -1 - fee; break; }
-                if (won) { res.trades++; res.wins++; sum += 2 - fee; break; }
+        res.marks = new int[n];
+        res.ema20 = e20;
+        res.ema50 = e50;
+        double sum = 0, risk = 0;
+        // One trade at a time, stop 1.5 ATR, target 3 ATR; stop counts first if one candle touches both.
+        for (int i = 201; i < n; i++) {
+            if (res.open != 0) {
+                boolean lost = res.open > 0 ? l[i] <= res.sl : h[i] >= res.sl;
+                boolean won = res.open > 0 ? h[i] >= res.tp : l[i] <= res.tp;
+                if (lost || won) {
+                    res.trades++;
+                    if (!lost) res.wins++;
+                    sum += (lost ? -1 : 2) - res.entry * costPercent / 100 / risk;
+                    res.marks[i] = lost ? -2 : 2;
+                    res.open = 0;
+                }
+            }
+            if (dir[i] != 0 && dir[i] != dir[i - 1] && dir[i] != res.open && atr[i] > 0) {
+                if (res.open != 0) {   // opposite signal closes the old trade
+                    double r = res.open * (c[i] - res.entry) / risk - res.entry * costPercent / 100 / risk;
+                    res.trades++;
+                    if (r > 0) res.wins++;
+                    sum += r;
+                }
+                res.open = dir[i];
+                res.entry = c[i];
+                risk = 1.5 * atr[i];
+                res.sl = c[i] - dir[i] * risk;
+                res.tp = c[i] + dir[i] * 2 * risk;
+                res.marks[i] = dir[i];
             }
         }
         res.avgR = res.trades > 0 ? sum / res.trades : 0;
         res.dir = dir[n - 1];
-        res.entry = c[n - 1];
-        res.sl = c[n - 1] - res.dir * 1.5 * atr[n - 1];
-        res.tp = c[n - 1] + res.dir * 3 * atr[n - 1];
         return res;
     }
 }
