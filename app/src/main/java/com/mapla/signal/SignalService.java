@@ -39,7 +39,7 @@ public class SignalService extends Service {
     private ScheduledExecutorService worker;
     private PowerManager.WakeLock wake;
     private TextView bubble;
-    private String pair, key;
+    private String pair;
     private int frame;
     private View panel;
     private long lastCandle;
@@ -54,9 +54,8 @@ public class SignalService extends Service {
         startForeground(1, note("run", "Mapla Signal running", "Checking prices"));
 
         SharedPreferences p = getSharedPreferences("s", MODE_PRIVATE);
-        pair = p.getString("pair", Market.PAIRS[0]);
+        pair = p.getString("pair", "BTC-USD");
         frame = p.getInt("frame", 2);
-        key = p.getString("key", "");
         first = true;
         lastCandle = 0;
         candles = null;
@@ -88,12 +87,12 @@ public class SignalService extends Service {
         String pr = pair;
         int fr = frame;
         long size = Market.FRAME_MS[fr];
-        String name = pr + " " + Market.FRAMES[fr];
+        String name = Catalog.name(pr) + " " + Market.FRAMES[fr];
         try {
-            Market.Candles c = Market.load(pr, fr, key);
+            Market.Candles c = Market.load(pr, fr);
             Engine.Result r = Engine.run(c.high, c.low, c.close, 0.02);
             if (w.isShutdown()) return size;
-            boolean stale = System.currentTimeMillis() - (c.lastOpen + size) > 3 * size;
+            boolean stale = System.currentTimeMillis() - (c.lastOpen + size) > Math.max(3 * size, 20 * 60_000L);
             candles = c;
             result = r;
             int n = c.close.length;
@@ -117,7 +116,8 @@ public class SignalService extends Service {
                     : r.open != 0 ? (r.open > 0 ? "\u25b2 BUY" : "\u25bc SELL") + "\nTP " + num(r.tp) + "\nSL " + num(r.sl)
                     : last == 2 ? "TARGET HIT \u2714" : last == -2 ? "SL HIT \u2716" : "WAIT");
             setBubble(text, stale ? 0 : r.open);
-            return stale ? size : Math.max(30_000, c.lastOpen + 2 * size - System.currentTimeMillis() + 5000);
+            return stale ? Math.min(size, 900_000L)
+                    : Math.max(30_000, Math.min(900_000L, c.lastOpen + 2 * size - System.currentTimeMillis() + 5000));
         } catch (Exception e) {
             if (w.isShutdown()) return size;
             status = "Error: " + e.getMessage();
@@ -203,8 +203,10 @@ public class SignalService extends Service {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(24, 24, 24, 24);
         box.setBackground(Ui.round(Ui.BG));
-        grid(box, new String[]{"XAU/USD", "BTC/USD", "ETH/USD", "EUR/USD", "GBP/USD", "USD/JPY"}, 3,
-                x -> select(this, x, -1));
+        String[] recent = recent(this);
+        String[] names = new String[recent.length];
+        for (int i = 0; i < recent.length; i++) names[i] = Catalog.name(recent[i]);
+        grid(box, names, 3, x -> select(this, recent[java.util.Arrays.asList(names).indexOf(x)], -1));
         grid(box, Market.FRAMES, 3, x -> select(this, null, java.util.Arrays.asList(Market.FRAMES).indexOf(x)));
         grid(box, new String[]{"Open app", "Close"}, 2, x -> {
             closePanel();
@@ -239,11 +241,28 @@ public class SignalService extends Service {
         panel = null;
     }
 
+    /** The last six instruments chosen, newest first. */
+    static String[] recent(Context context) {
+        return context.getSharedPreferences("s", MODE_PRIVATE)
+                .getString("recent", "XAUUSD,BTC-USD,^NSEI,^NSEBANK,EURUSD=X,RELIANCE.NS").split(",");
+    }
+
+    static void remember(Context context, String code) {
+        java.util.LinkedHashSet<String> list = new java.util.LinkedHashSet<>();
+        list.add(code);
+        list.addAll(java.util.Arrays.asList(recent(context)));
+        String joined = list.stream().limit(6).collect(java.util.stream.Collectors.joining(","));
+        context.getSharedPreferences("s", MODE_PRIVATE).edit().putString("recent", joined).apply();
+    }
+
     /** Saves the choice and reloads the running service. */
     static void select(Context context, String pair, int frame) {
         SharedPreferences p = context.getSharedPreferences("s", MODE_PRIVATE);
         SharedPreferences.Editor e = p.edit();
-        if (pair != null) e.putString("pair", pair);
+        if (pair != null) {
+            e.putString("pair", pair);
+            remember(context, pair);
+        }
         if (frame >= 0) e.putInt("frame", frame);
         e.apply();
         context.startForegroundService(new Intent(context, SignalService.class));

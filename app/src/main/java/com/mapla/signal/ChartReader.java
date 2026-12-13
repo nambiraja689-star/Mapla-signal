@@ -15,7 +15,7 @@ public class ChartReader extends AccessibilityService {
         // A watchlist shows many pairs; switch only when exactly one is on screen.
         if (found.size() != 1) return;
         String pair = found.iterator().next();
-        if (!pair.equals(getSharedPreferences("s", MODE_PRIVATE).getString("pair", "BTC/USD"))) {
+        if (!pair.equals(getSharedPreferences("s", MODE_PRIVATE).getString("pair", "BTC-USD"))) {
             SignalService.select(this, pair, -1);
         }
     }

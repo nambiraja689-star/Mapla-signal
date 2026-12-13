@@ -9,7 +9,7 @@ public final class Engine {
         public double avgR;
         public int open;           // open trade: 1 BUY, -1 SELL, 0 none
         public int[] marks;        // per candle: 1 BUY, -1 SELL, 2 target hit, -2 stop hit
-        public double[] ema20, ema50;
+        public double[] ema20, ema50, rsi;
         public String name() { return dir > 0 ? "BUY" : dir < 0 ? "SELL" : "WAIT"; }
     }
 
@@ -46,8 +46,10 @@ public final class Engine {
         double[] ms = ema(macd, 9);
 
         int[] dir = new int[n];
+        double[] rsiAll = new double[n];
         for (int i = 0; i < n; i++) {
             double rsi = gain[i] + loss[i] > 0 ? 100 * gain[i] / (gain[i] + loss[i]) : 50;
+            rsiAll[i] = rsi;
             int votes = (e9[i] > e20[i] ? 1 : 0) + (e20[i] > e50[i] ? 1 : 0) + (c[i] > e200[i] ? 1 : 0)
                     + (macd[i] > ms[i] ? 1 : 0) + (rsi > 50 ? 1 : 0);
             dir[i] = votes >= 4 ? 1 : votes <= 1 ? -1 : 0;
@@ -57,6 +59,7 @@ public final class Engine {
         res.marks = new int[n];
         res.ema20 = e20;
         res.ema50 = e50;
+        res.rsi = rsiAll;
         double sum = 0, risk = 0;
         // One trade at a time, stop 1.5 ATR, target 3 ATR; stop counts first if one candle touches both.
         for (int i = 201; i < n; i++) {

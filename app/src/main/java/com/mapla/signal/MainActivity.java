@@ -22,11 +22,15 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.List;
+import android.widget.Toast;
+import android.app.AlertDialog;
 
 public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
-    private Spinner pair, frame;
+    private Spinner frame;
+    private TextView pair;
     private TextView signal, levels, past, status;
     private ChartView chart;
 
@@ -46,7 +50,9 @@ public class MainActivity extends Activity {
 
         text(root, "MAPLA SIGNAL", 22, Color.WHITE);
         LinearLayout row = new LinearLayout(this);
-        pair = spinner(row, Market.PAIRS);
+        pair = Ui.button(this, "", Ui.CARD);
+        pair.setOnClickListener(v -> pickGroup());
+        row.addView(pair, new LinearLayout.LayoutParams(0, -2, 2));
         frame = spinner(row, Market.FRAMES);
         add(root, row);
 
@@ -74,15 +80,7 @@ public class MainActivity extends Activity {
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
         button(setup, "2. Auto pair from TradingView (optional)", Ui.BG,
                 () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        EditText key = new EditText(this);
-        key.setHint("Twelve Data key (forex only)");
-        key.setTextColor(Color.WHITE);
-        key.setHintTextColor(Ui.MUTED);
-        key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        key.setText(prefs.getString("key", ""));
-        add(setup, key);
-        button(setup, "Save key", Ui.BG, () -> prefs.edit().putString("key", key.getText().toString().trim()).apply());
-        text(setup, "BTC, ETH and Gold work without a key. Signals are often wrong; practise on a demo account. Not financial advice.", 13, Ui.MUTED);
+        text(setup, "No API key needed. Stock and forex data can be delayed. Signals are often wrong; practise on a demo account. Not financial advice.", 13, Ui.MUTED);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Ui.BG);
@@ -92,14 +90,14 @@ public class MainActivity extends Activity {
     }
 
     private void save() {
-        prefs.edit().putString("pair", (String) pair.getSelectedItem())
-                .putInt("frame", frame.getSelectedItemPosition()).apply();
+        prefs.edit().putInt("frame", frame.getSelectedItemPosition()).apply();
     }
 
     private void render() {
         Engine.Result r = SignalService.result;
         chart.show(SignalService.candles, r);
         status.setText(SignalService.status);
+        pair.setText(Catalog.name(prefs.getString("pair", "BTC-USD")) + "  \u25be");
         if (r == null) {
             signal.setText(SignalService.running ? "Loading..." : "Stopped");
             signal.setTextColor(Color.WHITE);
@@ -118,7 +116,6 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        pair.setSelection(Math.max(0, Arrays.asList(Market.PAIRS).indexOf(prefs.getString("pair", "BTC/USD"))), false);
         frame.setSelection(prefs.getInt("frame", 2), false);
         handler.post(refresh);
     }
@@ -163,15 +160,59 @@ public class MainActivity extends Activity {
         row.addView(s, lp);
         s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                String p = (String) pair.getSelectedItem();
-                int f = frame == null ? -1 : frame.getSelectedItemPosition();
-                if (SignalService.running && f >= 0 && (!p.equals(prefs.getString("pair", "BTC/USD"))
-                        || f != prefs.getInt("frame", 2))) SignalService.select(MainActivity.this, p, f);
+                if (position == prefs.getInt("frame", 2)) return;
+                prefs.edit().putInt("frame", position).apply();
+                if (SignalService.running) SignalService.select(MainActivity.this, null, position);
             }
             @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
         return s;
     }
+
+    private void pickGroup() {
+        String[] options = new String[Catalog.GROUPS.length + 1];
+        options[0] = "\ud83d\udd0d Search any stock or symbol";
+        System.arraycopy(Catalog.GROUPS, 0, options, 1, Catalog.GROUPS.length);
+        new AlertDialog.Builder(this).setTitle("Market").setItems(options, (d, i) -> {
+            if (i == 0) askSearch();
+            else pickItem(Catalog.GROUPS[i - 1], Arrays.asList(Catalog.ITEMS[i - 1]));
+        }).show();
+    }
+
+    private void pickItem(String title, List<String> items) {
+        String[] names = new String[items.size()];
+        for (int i = 0; i < names.length; i++) names[i] = items.get(i).substring(items.get(i).indexOf('|') + 1);
+        new AlertDialog.Builder(this).setTitle(title).setItems(names, (d, i) -> {
+            String code = items.get(i).substring(0, items.get(i).indexOf('|'));
+            prefs.edit().putString("pair", code).apply();
+            SignalService.remember(this, code);
+            save();
+            startForegroundService(new Intent(this, SignalService.class));
+        }).show();
+    }
+
+    private void askSearch() {
+        EditText input = new EditText(this);
+        input.setHint("Company or symbol name");
+        new AlertDialog.Builder(this).setTitle("Search").setView(input).setPositiveButton("Search", (d, i) -> {
+            String query = input.getText().toString().trim();
+            if (query.isEmpty()) return;
+            new Thread(() -> {
+                try {
+                    List<String> found = Market.search(query);
+                    runOnUiThread(() -> {
+                        if (isFinishing()) return;
+                        if (found.isEmpty()) toast("Nothing found");
+                        else pickItem("Results", found);
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(() -> toast("Search failed: " + e.getMessage()));
+                }
+            }).start();
+        }).show();
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 
     private void button(LinearLayout box, String label, int color, Runnable action) {
         TextView t = Ui.button(this, label, color);
