@@ -51,7 +51,7 @@ public class SignalService extends Service {
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("run", "Running", NotificationManager.IMPORTANCE_LOW));
         nm.createNotificationChannel(new NotificationChannel("signal", "BUY / SELL signals", NotificationManager.IMPORTANCE_HIGH));
-        startForeground(1, note("run", "Mapla Signal running", "Checking prices"));
+        startForeground(1, note("run", "TradePulse running", "Checking prices"));
 
         SharedPreferences p = getSharedPreferences("s", MODE_PRIVATE);
         pair = p.getString("pair", "BTC-USD");

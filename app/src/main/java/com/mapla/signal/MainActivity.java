@@ -48,7 +48,7 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(32, 72, 32, 48);
 
-        text(root, "MAPLA SIGNAL", 22, Color.WHITE);
+        text(root, "TRADEPULSE", 22, Color.WHITE);
         LinearLayout row = new LinearLayout(this);
         pair = Ui.button(this, "", Ui.CARD);
         pair.setOnClickListener(v -> pickGroup());

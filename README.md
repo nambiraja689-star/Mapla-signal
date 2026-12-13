@@ -1,4 +1,4 @@
-# Mapla Signal
+# TradePulse
 
 Android app that watches a market in the background and alerts BUY / SELL.
 

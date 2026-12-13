@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <application android:label="Mapla Signal" android:theme="@android:style/Theme.Material.NoActionBar">
+    <application android:label="TradePulse" android:icon="@drawable/icon" android:roundIcon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -15,7 +15,7 @@
         <service android:name=".SignalService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started market price alerts" />
         </service>
-        <service android:name=".ChartReader" android:exported="false" android:label="Mapla Signal auto pair"
+        <service android:name=".ChartReader" android:exported="false" android:label="TradePulse auto pair"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/reader" />
