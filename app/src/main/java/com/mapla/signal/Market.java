@@ -22,7 +22,7 @@ final class Market {
     private static final String[] BINANCE_FRAMES = {"1m", "5m", "15m", "30m", "1h", "4h"};
 
     static final class Candles {
-        double[] high, low, close;
+        double[] time, high, low, close;
         long lastOpen;
     }
 
@@ -59,10 +59,12 @@ final class Market {
         if (rows.isEmpty()) throw new Exception("No data");
         Candles c = new Candles();
         int n = rows.size();
+        c.time = new double[n];
         c.high = new double[n];
         c.low = new double[n];
         c.close = new double[n];
         for (int i = 0; i < n; i++) {
+            c.time[i] = rows.get(i)[0];
             c.high[i] = rows.get(i)[1];
             c.low[i] = rows.get(i)[2];
             c.close[i] = rows.get(i)[3];

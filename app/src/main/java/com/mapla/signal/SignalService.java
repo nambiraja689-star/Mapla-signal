@@ -35,7 +35,9 @@ public class SignalService extends Service {
     private PowerManager.WakeLock wake;
     private TextView bubble;
     private String pair, key;
-    private int frame, lastDir;
+    private int frame, lastDir, openDir;
+    private double openEntry, openSl, openTp;
+    private long openTime;
     private long lastCandle;
     private boolean first = true;
 
@@ -53,6 +55,7 @@ public class SignalService extends Service {
         key = p.getString("key", "");
         first = true;
         lastDir = 0;
+        openDir = 0;
         lastCandle = 0;
         running = true;
         status = "Starting " + pair;
@@ -83,26 +86,48 @@ public class SignalService extends Service {
             Engine.Result r = Engine.run(c.high, c.low, c.close, 0.02);
             if (w.isShutdown()) return size;
             boolean stale = System.currentTimeMillis() - (c.lastOpen + size) > 3 * size;
-            String levels = r.dir == 0 ? "No trade now"
-                    : "Entry " + num(r.entry) + "\nStop Loss " + num(r.sl) + "\nTake Profit " + num(r.tp);
             String past = r.trades == 0 ? "Past: no trades"
                     : String.format(Locale.US, "Past: %d%% wins of %d trades, average %.2fR",
                     Math.round(100.0 * r.wins / r.trades), r.trades, r.avgR);
-            status = pair + " " + Market.FRAMES[frame] + ": " + (stale ? "MARKET CLOSED / OLD DATA" : r.name())
-                    + "\n" + (stale ? "" : levels + "\n") + past + "\nChecked "
-                    + new SimpleDateFormat("h:mm:ss a", Locale.US).format(new Date());
-            setBubble(stale ? "OLD" : r.name(), stale ? 0 : r.dir);
-            // Notify only when the direction changes, never for the first reading or old data.
+            String hit = null;
             if (c.lastOpen != lastCandle && !stale) {
+                // Has a candle since the signal touched Stop Loss or Target? Stop is checked first.
+                for (int i = 0; openDir != 0 && i < c.time.length; i++) {
+                    if (c.time[i] <= openTime) continue;
+                    boolean lost = openDir > 0 ? c.low[i] <= openSl : c.high[i] >= openSl;
+                    boolean won = openDir > 0 ? c.high[i] >= openTp : c.low[i] <= openTp;
+                    if (lost || won) {
+                        hit = lost ? "SL HIT \u2716" : "TARGET HIT \u2714";
+                        alert(3, hit + "  " + pair, (openDir > 0 ? "BUY" : "SELL") + " from " + num(openEntry)
+                                + (lost ? " closed at Stop Loss " + num(openSl) : " reached Target " + num(openTp)));
+                        openDir = 0;
+                    }
+                }
+                // Alert only when the direction changes, never for the first reading.
                 if (!first && r.dir != 0 && r.dir != lastDir) {
-                    getSystemService(NotificationManager.class).notify(2,
-                            note("signal", r.name() + "  " + pair + " " + Market.FRAMES[frame],
-                                    levels.replace('\n', ' ')));
+                    openDir = r.dir;
+                    openEntry = r.entry;
+                    openSl = r.sl;
+                    openTp = r.tp;
+                    openTime = c.lastOpen;
+                    alert(2, r.name() + "  " + pair + " " + Market.FRAMES[frame], "Entry " + num(r.entry)
+                            + "  Stop Loss " + num(r.sl) + "  Target " + num(r.tp));
                 }
                 lastDir = r.dir;
                 lastCandle = c.lastOpen;
                 first = false;
             }
+            String trade = openDir == 0 ? "Waiting for the next new signal"
+                    : (openDir > 0 ? "BUY" : "SELL") + " open\nEntry " + num(openEntry) + "\nStop Loss "
+                    + num(openSl) + "\nTarget " + num(openTp);
+            status = pair + " " + Market.FRAMES[frame] + ": " + (stale ? "MARKET CLOSED / OLD DATA" : r.name())
+                    + "\n" + (hit == null ? "" : hit + "\n") + trade + "\n" + past + "\nChecked "
+                    + new SimpleDateFormat("h:mm:ss a", Locale.US).format(new Date());
+            if (stale) setBubble("OLD", 0);
+            else if (hit != null) setBubble(hit, 0);
+            else if (openDir != 0) setBubble((openDir > 0 ? "BUY" : "SELL") + "\nTP " + num(openTp)
+                    + "\nSL " + num(openSl), openDir);
+            else setBubble(r.name(), r.dir);
             // Wake when the following candle closes; retry in 30 s if the data is late.
             return stale ? size : Math.max(30_000, c.lastOpen + 2 * size - System.currentTimeMillis() + 5000);
         } catch (Exception e) {
@@ -110,6 +135,10 @@ public class SignalService extends Service {
             setBubble("ERR", 0);
             return 60_000;
         }
+    }
+
+    private void alert(int id, String title, String text) {
+        getSystemService(NotificationManager.class).notify(id, note("signal", title, text));
     }
 
     private static String num(double x) {
