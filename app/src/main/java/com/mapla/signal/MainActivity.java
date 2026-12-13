@@ -76,10 +76,8 @@ public class MainActivity extends Activity {
 
         LinearLayout setup = card(root);
         text(setup, "Setup", 18, Color.WHITE);
-        button(setup, "1. Allow floating signal", Ui.BG, () -> startActivity(new Intent(
+        button(setup, "Allow floating signal", Ui.BG, () -> startActivity(new Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
-        button(setup, "2. Auto pair from TradingView (optional)", Ui.BG,
-                () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         text(setup, "No API key needed. Stock and forex data can be delayed. Signals are often wrong; practise on a demo account. Not financial advice.", 13, Ui.MUTED);
 
         ScrollView scroll = new ScrollView(this);
