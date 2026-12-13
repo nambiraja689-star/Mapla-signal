@@ -1,0 +1,62 @@
+//@version=6
+indicator("Mapla Signal", overlay = true, max_labels_count = 500)
+
+e9 = ta.ema(close, 9)
+e20 = ta.ema(close, 20)
+e50 = ta.ema(close, 50)
+e200 = ta.ema(close, 200)
+rsi = ta.rsi(close, 14)
+[macdLine, macdSignal, macdHist] = ta.macd(close, 12, 26, 9)
+atr = ta.atr(14)
+
+votes = (e9 > e20 ? 1 : 0) + (e20 > e50 ? 1 : 0) + (close > e200 ? 1 : 0) + (macdLine > macdSignal ? 1 : 0) + (rsi > 50 ? 1 : 0)
+dir = votes >= 4 ? 1 : votes <= 1 ? -1 : 0
+
+var int pos = 0
+var float entry = na
+var float sl = na
+var float tp = na
+var float risk = na
+var int trades = 0
+var int wins = 0
+var float sumR = 0.0
+
+// Only closed candles are used, so a mark does not disappear later.
+if barstate.isconfirmed
+    // 1. Stop or target of the open trade (stop first if one candle touches both)
+    if pos != 0
+        lost = pos > 0 ? low <= sl : high >= sl
+        won = pos > 0 ? high >= tp : low <= tp
+        if lost or won
+            trades += 1
+            wins += lost ? 0 : 1
+            sumR += lost ? -1.0 : 2.0
+            label.new(bar_index, pos > 0 == lost ? low : high, lost ? "SL HIT ✖" : "TARGET HIT ✔", style = pos > 0 == lost ? label.style_label_up : label.style_label_down, color = lost ? color.maroon : color.blue, textcolor = color.white, size = size.small)
+            alert("Mapla " + syminfo.ticker + (lost ? ": Stop Loss hit" : ": Target hit"), alert.freq_once_per_bar_close)
+            pos := 0
+    // 2. New signal; an opposite signal closes the old trade first
+    if dir != 0 and dir != dir[1] and dir != pos and not na(atr) and bar_index > 200
+        if pos != 0
+            trades += 1
+            r = pos * (close - entry) / risk
+            wins += r > 0 ? 1 : 0
+            sumR += r
+        pos := dir
+        entry := close
+        risk := 1.5 * atr
+        sl := entry - dir * risk
+        tp := entry + dir * 2 * risk
+        txt = (dir > 0 ? "BUY" : "SELL") + "\nTP " + str.tostring(tp, format.mintick) + "\nSL " + str.tostring(sl, format.mintick)
+        label.new(bar_index, dir > 0 ? low : high, txt, style = dir > 0 ? label.style_label_up : label.style_label_down, color = dir > 0 ? color.green : color.red, textcolor = color.white)
+        alert("Mapla " + syminfo.ticker + ": " + (dir > 0 ? "BUY " : "SELL ") + str.tostring(entry, format.mintick) + " TP " + str.tostring(tp, format.mintick) + " SL " + str.tostring(sl, format.mintick), alert.freq_once_per_bar_close)
+
+plot(pos != 0 ? entry : na, "Entry", color.gray, style = plot.style_linebr)
+plot(pos != 0 ? sl : na, "Stop Loss", color.red, 2, plot.style_linebr)
+plot(pos != 0 ? tp : na, "Target", color.green, 2, plot.style_linebr)
+
+var table t = table.new(position.top_right, 1, 2)
+if barstate.islast
+    now = pos > 0 ? "BUY open" : pos < 0 ? "SELL open" : "WAIT"
+    table.cell(t, 0, 0, now, bgcolor = pos > 0 ? color.green : pos < 0 ? color.red : color.gray, text_color = color.white, text_size = size.large)
+    past = trades > 0 ? "Past: " + str.tostring(math.round(100.0 * wins / trades)) + "% of " + str.tostring(trades) + " | " + str.tostring(sumR / trades, "#.##") + "R" : "Past: no trades"
+    table.cell(t, 0, 1, past, bgcolor = color.black, text_color = color.white, text_size = size.small)
